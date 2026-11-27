@@ -2,7 +2,7 @@
 name: toapiscli
 description: 使用 toapiscli 在 NAS、ToAPIs 和 AI派查找模型、生图或生成视频，支持参考素材、任务恢复和下载。
 metadata:
-  version: 0.3.0
+  version: 0.3.1
 ---
 
 # toapiscli
@@ -22,5 +22,5 @@ metadata:
 1. 用 `CLI models list --json` 查看当前配置的模型和渠道。用 `--provider nas|toapis|aipaiai` 按渠道筛选，或用 `--kind image|video` 按媒体筛选。然后运行 `CLI models docs --provider <渠道> --model <模型ID> --json` 核对可用参数、素材角色和上限。
 2. 生图用 `CLI image generate --provider <渠道> --model <模型ID> --prompt-file <提示词绝对路径> --out-directory <新目录> --submit --wait --json`。视频将命令替换为 `video generate`，按需传 `--duration`、`--resolution` 和 `--aspect`。省略渠道时按 NAS、AI派、ToAPIs 顺序从可执行的模型中选。用户指定的渠道和模型直接传入命令。
 3. 每个 `--reference <路径>` 传一张参考图片。视频支持的首尾帧使用 `--first`、`--last`，其余素材按模型能力使用 `--video-reference` 或 `--audio-reference`。NAS 的参考图审核由网关完成。
-4. 用 `CLI task get --directory <原目录> --json` 读状态，或用 `CLI task wait --directory <原目录> --json` 继续等待和下载。原目录记录渠道与业务 ID，支持时按业务 ID 恢复未知提交。出现 `SUBMISSION_UNCERTAIN` 或等待上限时保留原目录、按原任务继续，新的付费请求需用户授权。
+4. 用 `CLI task get --directory <原目录> --json` 读状态，或用 `CLI task wait --directory <原目录> --json` 继续等待和下载。原目录记录渠道与业务 ID，支持时按业务 ID 恢复未知提交。出现 `SUBMISSION_UNCERTAIN` 或等待上限时保留原目录、按原任务继续，新的付费请求需用户授权。任务失败时反馈回执中的脱敏报错、任务 ID、请求 ID 和结算状态。
 5. 核对成品文件与用户要求。ToAPIs 使用任务返回的结算信息，AI派金额以网页使用日志为准，NAS 用量由网关维护。

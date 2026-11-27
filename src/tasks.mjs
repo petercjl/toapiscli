@@ -155,6 +155,8 @@ const explicitlyRejected = (channel,error) => {
 export async function generateTask(channel,model,input,{kind,directory,submit,wait,timeout,transport=fetch}) {
   if (!submit) throw new CliError('SUBMIT_REQUIRED','仅在用户授权后使用 --submit 执行生成。');
   const dir = path.resolve(directory || 'toapiscli-' + crypto.randomUUID());
+  const parent = path.dirname(dir);
+  if (parent !== path.parse(dir).root) await fs.mkdir(parent,{recursive:true,mode:0o700});
   try { await fs.mkdir(dir,{mode:0o700}); }
   catch (error) { if (existing(error)) throw new CliError('PATH_EXISTS','请选择新的任务目录。',{path:dir}); throw error; }
   const businessId = crypto.randomUUID();
@@ -169,10 +171,14 @@ export async function generateTask(channel,model,input,{kind,directory,submit,wa
   await newJson(requestPath(dir),saved,{privateFile:true});
   let task;
   try {
-    task = normalizeTask(await jsonRequest(channel,plan.route,{body:plan.body,token:plan.token,timeout:plan.timeout,transport}));
+    task = normalizeTask(await jsonRequest(channel,plan.route,{body:plan.body,token:plan.token,timeout:plan.timeout,transport}),channel.apiKey);
   } catch (error) {
     if (explicitlyRejected(channel,error)) {
-      const failed = outcome(saved,{state:'failed',error:{code:error.details.gatewayCode || error.code}});
+      const {gatewayCode,gatewayMessage,requestId} = error.details;
+      const failed = outcome(saved,{state:'failed',requestId,error:{
+        code:gatewayCode || error.code,
+        ...(gatewayMessage && {message:gatewayMessage}),
+      }});
       await savedResult(dir,failed);
       throw new CliError(error.code,error.message,{...error.details,outputDirectory:dir,businessId});
     }
@@ -199,7 +205,7 @@ export async function getTask(channel,dir,{download=false,transport=fetch}={}) {
   const route = channel.taskPath(saved.kind);
   let task;
   try {
-    task = normalizeTask(await jsonRequest(channel,route+'/'+encodeURIComponent(queryId),{transport}));
+    task = normalizeTask(await jsonRequest(channel,route+'/'+encodeURIComponent(queryId),{transport}),channel.apiKey);
   } catch (error) {
     if (!id && error.details?.status === 404) return receipt(dir,outcome(saved,{state:'unknown'}));
     throw error;

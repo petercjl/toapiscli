@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { CliError } from './storage.mjs';
+import { CliError, redact } from './storage.mjs';
 
 const mib = 1024 * 1024;
 const formats = {
@@ -11,6 +11,16 @@ const formats = {
 export const generationPath = kind => '/' + kind + 's/generations';
 export const validId = id => typeof id === 'string' && /^[A-Za-z0-9_.:-]{1,200}$/.test(id);
 const safeCode = code => validId(code) ? code : undefined;
+
+function safeGatewayMessage(value, apiKey) {
+  if (typeof value !== 'string') return undefined;
+  return redact(value, apiKey)
+    .replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')
+    .replace(/(?:https?:\/\/|data:)[^\s"'<>]+/gi, '[REDACTED]')
+    .replace(/\b(Bearer|Basic)\s+[^\s,;"'<>]+/gi, '$1 [REDACTED]')
+    .replace(/(\b(?:api[-_ ]?key|access[-_ ]?token|token|secret|password|cookie|authorization)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1[REDACTED]')
+    .trim().slice(0, 500) || undefined;
+}
 
 export async function jsonRequest(channel, route, { body, token, timeout = 20000, transport = fetch } = {}) {
   const headers = { Authorization: 'Bearer ' + channel.apiKey };
@@ -26,12 +36,15 @@ export async function jsonRequest(channel, route, { body, token, timeout = 20000
     throw new CliError('PROVIDER_CONNECTION_FAILED','无法连接所选渠道。',{provider:channel.id});
   }
   const data = await response.json().catch(() => null);
-  const rawRequestId = response.headers.get('x-request-id') || response.headers.get('x-new-api-request-id') ||
-    data?.error?.request_id || data?.request_id;
-  const requestId = validId(rawRequestId) ? rawRequestId : undefined;
+  const requestId = [
+    response.headers.get('x-request-id'), response.headers.get('x-new-api-request-id'),
+    data?.error?.request_id, data?.request_id, data?.data?.error?.request_id, data?.data?.request_id,
+  ].find(validId);
   if (!response.ok || data?.success === false || data?.error && !data?.status && !data?.task_id && !data?.id) {
+    const gatewayMessage = safeGatewayMessage(data?.error?.message ?? data?.message, channel.apiKey);
     throw new CliError('PROVIDER_REQUEST_FAILED','渠道请求未成功。',{
       provider:channel.id,status:response.status,gatewayCode:safeCode(data?.error?.code),requestId,
+      ...(gatewayMessage && {gatewayMessage}),
     });
   }
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
@@ -40,7 +53,7 @@ export async function jsonRequest(channel, route, { body, token, timeout = 20000
   return {data,requestId};
 }
 
-export function normalizeTask({ data, requestId }) {
+export function normalizeTask({ data, requestId }, apiKey) {
   const nested = data.data;
   const body = nested && !Array.isArray(nested) && (nested.id || nested.task_id) ? nested : data;
   const id = body.id || body.task_id;
@@ -51,10 +64,16 @@ export function normalizeTask({ data, requestId }) {
   if (['queued','pending','processing','in_progress','running','submitted'].includes(status)) state = 'running';
   if (['failed','failure','cancelled','canceled','expired'].includes(status)) state = 'failed';
   if (['completed','succeeded','success'].includes(status) || !status && items.length) state = 'succeeded';
+  const rawMessage = typeof body.error === 'string' ? body.error : body.error?.message ?? body.message;
+  const message = state === 'failed' ? safeGatewayMessage(rawMessage, apiKey) : undefined;
+  const error = body.error || message ? {error:{
+    code:safeCode(body.error?.code) || 'PROVIDER_TASK_ERROR',
+    ...(message && {message}),
+  }} : undefined;
   return {
     state, providerStatus:status, id:validId(id)?id:undefined, requestId,
     phase:safeCode(body.phase), progress:Number.isFinite(body.progress)?body.progress:undefined,
-    items, ...(body.error && { error:{code:safeCode(body.error.code) || 'PROVIDER_TASK_ERROR'} }),
+    items, ...error,
     billing:body.billing ?? data.billing ?? null, ...(body.usage && {usage:body.usage}),
   };
 }

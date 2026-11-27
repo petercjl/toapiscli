@@ -1,6 +1,6 @@
 {
   "name": "@petercjl/toapiscli",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Multi-provider image and video generation CLI with a portable Agent Skill and per-user credentials",
   "type": "module",
   "license": "MIT",

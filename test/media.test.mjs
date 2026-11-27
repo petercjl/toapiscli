@@ -110,3 +110,78 @@ test('AI派 adapts its media request while sharing the task receipt',async t=>{
  assert.equal(result.task_id,'img_task_example');
  assert.equal(JSON.parse(await fs.readFile(path.join(dir,'request.json'),'utf8')).lookup,false);
 });
+
+
+test('missing output parents are created without reusing an existing task directory',async t=>{
+ const dir=path.join(await workspace(t),'nested','outputs','job');
+ const channel=getChannel(config,'nas');
+ const input=validateModelInput({prompt:'Image'},model,'image');
+ let posts=0;
+ const options={kind:'image',directory:dir,submit:true,transport:async()=>{
+  posts++;
+  return reply({id:'accepted_job',status:'queued'});
+ }};
+ const [first,second]=await Promise.allSettled([
+  generateTask(channel,model,input,options),
+  generateTask(channel,model,input,options),
+ ]);
+ const success=[first,second].find(result=>result.status==='fulfilled');
+ const conflict=[first,second].find(result=>result.status==='rejected');
+ assert.equal(success?.value.task_id,'accepted_job');
+ assert.equal(conflict?.reason.code,'PATH_EXISTS');
+ assert.equal(posts,1);
+ const taskFile=path.join(dir,'task.json');
+ const original=await fs.readFile(taskFile,'utf8');
+ await assert.rejects(generateTask(channel,model,input,options),{code:'PATH_EXISTS'});
+ assert.equal(await fs.readFile(taskFile,'utf8'),original);
+ assert.equal(posts,1);
+});
+
+test('failed polled task keeps safe provider text, support IDs and refund in its saved receipt',async t=>{
+ const dir=path.join(await workspace(t),'job');
+ const channel=getChannel(config,'toapis');
+ const input=validateModelInput({prompt:'Image'},model,'image');
+ const status={code:'generation_failed',request_id:'req_27',message:
+  '输入参数无效，请检查请求参数后重试。 '+channel.apiKey+
+  ' Bearer hidden-bearer https://media.example.test/image?signature=hidden-signature api_key="hidden-custom" '+
+  'x'.repeat(600)};
+ const transport=async (target,init)=>{
+  if(init.method==='POST') return reply({id:'tsk_img_example',status:'pending'});
+  assert.ok(target.endsWith('/tsk_img_example'));
+  return reply({data:{id:'tsk_img_example',status:'failed',error:status,
+   billing:{status:'refunded',credits:'0',cost_usd:'0'}}});
+ };
+ const receipt=await generateTask(channel,model,input,{kind:'image',directory:dir,submit:true,wait:true,transport});
+ const {result}=receipt;
+ assert.equal(result.state,'failed');
+ assert.equal(result.task_id,'tsk_img_example');
+ assert.equal(result.request_id,'req_27');
+ assert.equal(result.billing.status,'refunded');
+ assert.equal(result.cost,null);
+ assert.equal(result.error.code,'generation_failed');
+ assert.match(result.error.message,/^输入参数无效，请检查请求参数后重试。/);
+ assert.equal(result.error.message.length,500);
+ const raw=await fs.readFile(path.join(dir,'result.json'),'utf8');
+ assert.doesNotMatch(raw,/sk-|hidden-|https:\/\//);
+ assert.deepEqual(JSON.parse(raw),result);
+ assert.deepEqual(await getTask(channel,dir,{transport:async()=>assert.fail('read saved result')}),receipt);
+});
+
+test('submission rejection preserves its safe message and request ID for diagnosis',async t=>{
+ const dir=path.join(await workspace(t),'job');
+ const channel=getChannel(config,'toapis');
+ const input=validateModelInput({prompt:'Image'},model,'image');
+ const transport=async()=>Response.json({error:{code:'INVALID_INPUT',message:'Check size. '+channel.apiKey}},
+  {status:400,headers:{'x-request-id':'req_rejected'}});
+ await assert.rejects(generateTask(channel,model,input,{kind:'image',directory:dir,submit:true,transport}),error=>{
+  assert.equal(error.code,'PROVIDER_REQUEST_FAILED');
+  assert.equal(error.details.gatewayMessage,'Check size. [REDACTED]');
+  assert.equal(error.details.requestId,'req_rejected');
+  assert.equal(error.details.outputDirectory,dir);
+  return true;
+ });
+ const {result}=await getTask(channel,dir);
+ assert.equal(result.request_id,'req_rejected');
+ assert.equal(result.task_id,null);
+ assert.deepEqual(result.error,{code:'INVALID_INPUT',message:'Check size. [REDACTED]'});
+});
