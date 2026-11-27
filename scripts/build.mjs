@@ -19,4 +19,4 @@ await fs.mkdir('skills/toapiscli/.runtime/dist',{recursive:true});
 await output('skills/toapiscli/.runtime/dist/cli.mjs',result.outputFiles[0].contents);
 await output('skills/toapiscli/.runtime/package.json',JSON.stringify({name:'@petercjl/toapiscli',version:VERSION,type:'module'},null,2)+'\n');
 await output('skills/toapiscli/.runtime/capabilities.json',JSON.stringify(capabilities(),null,2)+'\n');
-console.log('Built',VERSION,'with independent bundled MCP runtime.');
+console.log('Built',VERSION,'with independent bundled media runtime.');

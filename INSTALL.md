@@ -11,8 +11,8 @@
 5. 通过 `skill status` 核验 physical copy、managed、current、SHA-256 与实际入口；通过 `auth status` 和 `models list` 验证配置。加载当前 Agent 自己目录的 SKILL.md，并由宿主刷新／发现 Skill。
 6. 报告版本、配置是否有效和宿主发现状态。缺少配置或宿主尚未发现时报告部分完成。npm 安装成功本身不是完整安装。
 
-管理员配置文件 JSON 格式：schemaVersion 为数字 1，site 为 cn 或 com，apiKey 为该员工的 Key，label 为可选的员工标识。凭证文件不支持设置模型白名单或执行命令，权限由服务端管理。管理员应通过受保护的私密方式交付；原文件由员工自行保管，插件不删除它。
+管理员发放 `schemaVersion: 4` 的 JSON，`providers` 仅包含启用的渠道，可单独配置 NAS。NAS 为 `providers.nas`，包含以 `/omni/v1` 结尾的 Base URL 和 API Key。ToAPIs 为 `providers.toapis`，包含 `site`（cn 或 com）与 Key。AI派为 `providers.aipaiai`，按完整模型 ID 配置各自的 Key。
 
-凭证副本位于当前用户配置目录，包和安装目录外。导入会免费验证 MCP；已有凭证必须使用独立的 `auth import --file <path> --replace` 明确替换，并保留备份。Windows 应核验用户配置目录的 ACL；macOS/Linux 使用目录 0700、凭证文件 0600。
+凭证保存在用户保护目录。导入免费验证所配置渠道的模型权限。更新已有文件使用授权后的 `auth import --replace`，保留备份。Windows 使用当前用户 ACL，macOS/Linux 使用目录 0700 和凭证文件 0600。
 
 安装脚本被禁用时，同样执行以上步骤。安装提示不会替代宿主发现。每个宿主获得完整实体 Skill、独立捆绑的运行时及依赖；引导 npm 包被移除后，该宿主的本地入口仍可运行。

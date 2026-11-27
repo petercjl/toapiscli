@@ -2,21 +2,59 @@
   "ok": true,
   "schemaVersion": 1,
   "package": "@petercjl/toapiscli",
-  "version": "0.1.1",
+  "version": "0.3.0",
   "kind": "cli-skill",
   "skills": [
     "toapiscli"
   ],
-  "models": [
-    "doubao-seedream-5-5",
-    "gemini-nano-banana-2.1",
-    "gpt-image-2.6-sunburst"
-  ],
-  "endpoints": {
-    "cn": "https://api.toapis.cn/mcp",
-    "com": "https://api.toapis.com/mcp"
+  "modelDiscovery": {
+    "list": [
+      "models",
+      "list",
+      "--json"
+    ],
+    "detail": [
+      "models",
+      "docs",
+      "--json"
+    ]
   },
-  "transport": "MCP Streamable HTTP",
+  "providers": {
+    "nas": {
+      "transport": "toapis-media-rest",
+      "media": [
+        "image",
+        "video"
+      ]
+    },
+    "toapis": {
+      "transport": "toapis-media-rest",
+      "baseUrls": {
+        "cn": "https://toapis.cn/v1",
+        "com": "https://toapis.com/v1"
+      },
+      "media": [
+        "image",
+        "video"
+      ],
+      "usageTransport": "mcp"
+    },
+    "aipaiai": {
+      "transport": "aipaiai-rest",
+      "baseUrl": "https://aipaiai.cn/v1",
+      "media": [
+        "image"
+      ]
+    }
+  },
+  "providerSelection": {
+    "defaultOrder": [
+      "nas",
+      "aipaiai",
+      "toapis"
+    ],
+    "explicit": "--provider"
+  },
   "commandContracts": {
     "version": {
       "options": {
@@ -94,6 +132,12 @@
         },
         "--help": {
           "type": "boolean"
+        },
+        "--provider": {
+          "type": "string"
+        },
+        "--kind": {
+          "type": "string"
         }
       },
       "sideEffects": "package-and-skill-update",
@@ -111,7 +155,13 @@
         "--help": {
           "type": "boolean"
         },
+        "--provider": {
+          "type": "string"
+        },
         "--model": {
+          "type": "string"
+        },
+        "--kind": {
           "type": "string"
         }
       },
@@ -128,7 +178,13 @@
         "--help": {
           "type": "boolean"
         },
+        "--provider": {
+          "type": "string"
+        },
         "--model": {
+          "type": "string"
+        },
+        "--count": {
           "type": "string"
         },
         "--prompt": {
@@ -141,6 +197,77 @@
           "type": "string"
         },
         "--aspect": {
+          "type": "string"
+        },
+        "--reference": {
+          "type": "string",
+          "repeatable": true
+        },
+        "--out-directory": {
+          "type": "string"
+        },
+        "--submit": {
+          "type": "boolean"
+        },
+        "--wait": {
+          "type": "boolean"
+        },
+        "--timeout": {
+          "type": "string"
+        }
+      },
+      "sideEffects": "package-and-skill-update",
+      "effects": [
+        "paid-generation",
+        "reference-upload",
+        "task-files",
+        "automatic-compatible-update"
+      ]
+    },
+    "video generate": {
+      "options": {
+        "--json": {
+          "type": "boolean"
+        },
+        "--help": {
+          "type": "boolean"
+        },
+        "--provider": {
+          "type": "string"
+        },
+        "--model": {
+          "type": "string"
+        },
+        "--first": {
+          "type": "string"
+        },
+        "--last": {
+          "type": "string"
+        },
+        "--video-reference": {
+          "type": "string",
+          "repeatable": true
+        },
+        "--audio-reference": {
+          "type": "string",
+          "repeatable": true
+        },
+        "--prompt": {
+          "type": "string"
+        },
+        "--prompt-file": {
+          "type": "string"
+        },
+        "--duration": {
+          "type": "string"
+        },
+        "--resolution": {
+          "type": "string"
+        },
+        "--aspect": {
+          "type": "string"
+        },
+        "--audio": {
           "type": "string"
         },
         "--reference": {
@@ -205,7 +332,8 @@
       "effects": [
         "free-network",
         "task-snapshot",
-        "download"
+        "download",
+        "business-id-lookup"
       ]
     },
     "usage": {
@@ -303,6 +431,9 @@
         },
         "--credentials-file": {
           "type": "string"
+        },
+        "--replace": {
+          "type": "boolean"
         }
       },
       "sideEffects": "local-write",
@@ -323,6 +454,9 @@
           "type": "string"
         },
         "--agent": {
+          "type": "string"
+        },
+        "--credentials-file": {
           "type": "string"
         }
       },
@@ -405,6 +539,9 @@
         },
         "--yes": {
           "type": "boolean"
+        },
+        "--credentials-file": {
+          "type": "string"
         }
       },
       "sideEffects": "package-and-skill-update",
@@ -444,22 +581,36 @@
     "Node.js >=22",
     "command execution",
     "local files",
-    "HTTPS"
+    "provider network access"
   ],
   "defaults": {
-    "resolution": "2K",
-    "aspect": "1:1",
-    "count": 1,
-    "site": "cn"
+    "image": {
+      "resolution": "2K",
+      "aspect": "1:1",
+      "count": 1
+    },
+    "video": {
+      "resolution": "720p",
+      "aspect": "16:9",
+      "duration": 4
+    }
   },
   "credentials": {
     "input": "administrator-provided JSON file",
     "command": "auth import --file",
     "schema": {
-      "schemaVersion": 1,
-      "site": "cn|com",
-      "apiKey": "secret string",
-      "label": "optional string"
+      "schemaVersion": 4,
+      "providers": {
+        "nas": {
+          "baseUrl": "HTTPS or private IPv4 HTTP /omni/v1",
+          "apiKey": "secret string"
+        },
+        "toapis": {
+          "site": "cn|com",
+          "apiKey": "secret string"
+        },
+        "aipaiai": "per-model API keys"
+      }
     },
     "storage": "user-only file outside package; Windows inherits user profile ACL",
     "neverIncludedInPackage": true
@@ -483,7 +634,7 @@
     "isolatedRuntimeRequired": true
   },
   "automaticUpdates": {
-    "trigger": "prepare, models list and image generate; selected target-owned runtime",
+    "trigger": "prepare, models list, image generate and video generate; selected target-owned runtime",
     "timeoutMs": 1200,
     "cacheHours": 24,
     "optOut": "TOAPISCLI_UPDATE_CHECK=0",

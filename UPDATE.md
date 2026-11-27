@@ -1,6 +1,8 @@
 # Update contract for the current Agent
 
-首次接入自动更新的用户入口：“更新 @petercjl/toapiscli。” 后续正常使用即可，员工无需重复发送更新指令。
+收到新配置后，将文件作为附件交给当前 Agent，并发送：
+
+> 更新 @petercjl/toapiscli，使用所附管理员配置文件。
 
 当前 Agent 解析自己的精确 Skill 目录，使用该目录内的 `.runtime/dist/cli.mjs` 运行任务。引导包、源码目录与其他宿主不自动选择目标；更新只覆盖当前精确目录。
 
@@ -16,7 +18,7 @@
 
 `update policy --target <exact-target> --agent <current-agent> --json` 查询策略；`--mode auto|off` 修改。策略和缓存格式异常时保留原文件并返回 deferred，由当前 Agent 保留备份后修复。`TOAPISCLI_AUTO_UPDATE=0` 临时停安装；`TOAPISCLI_UPDATE_CHECK=0` 同时停检测和安装。版本、帮助、任务查询不联网检查更新。
 
-显式更新：`update install --target <target> --agent <agent> --version <exact-version-or-tag> --yes --json`。首次从旧版升级沿用同一接口。同版本也校验并修复缺失资源；本地修改和非托管目标受保护。
+显式更新：`update install --target <target> --agent <agent> --version <exact-version-or-tag> --yes --json`。启用当前媒体协议后，在目标运行时使用管理员提供的 schemaVersion 4 配置执行 `auth import --file <administrator-json-path> --replace --json`。支持 `--credentials-file` 的更新入口也可随显式更新同时指定此文件。同版本也校验并修复缺失资源；本地修改和非托管目标受保护。
 
 更新当前目标的完整运行时和 Skill，全局 npm 引导 CLI 保持原版本。后续业务使用目标自带入口。当前 Agent 如需更新引导包，在确认 selected target 后通过包管理器更新并重新核验 Skill，不同步其他 Agent。
 

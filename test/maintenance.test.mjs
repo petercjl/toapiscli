@@ -22,7 +22,7 @@ test('same-version update repairs missing runtime, preserves UI metadata, runs w
  await fs.rm(a,{recursive:true});
  const c=path.join(root,'bootstrap');await fs.mkdir(c);await fs.writeFile(path.join(c,'placeholder'),'test-only bootstrap');await fs.rm(c,{recursive:true});
  const entry=path.join(b,'.runtime','dist','cli.mjs');assert.equal(run(entry,['version','--json']).version,VERSION);assert.equal(run(entry,['doctor','--json']).runtimePresent,true);
- const manifest=run(entry,['capabilities','--json']);assert.equal(manifest.models.length,3);
+ const manifest=run(entry,['capabilities','--json']);assert.deepEqual(manifest.providerSelection.defaultOrder,['nas','aipaiai','toapis']);assert.equal(manifest.credentials.schema.schemaVersion,4);
 });
 test('automatic update detection is bounded, cached, opt-out and offline safe',async()=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'toapiscli-updates-'));const env=process.env.TOAPISCLI_CONFIG_DIR,off=process.env.TOAPISCLI_UPDATE_CHECK,original=globalThis.fetch;process.env.TOAPISCLI_CONFIG_DIR=root;delete process.env.TOAPISCLI_UPDATE_CHECK;let calls=0;

@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {spawn} from 'node:child_process';
-import {PACKAGE,VERSION,MODELS,ENDPOINTS} from './constants.mjs';
+import {PACKAGE,VERSION,TOAPIS_REST,AIPAI_BASE} from './constants.mjs';
 import {CliError,configDir,exists,readJson,newJson,replaceBackedUp} from './storage.mjs';
 export const ROOT=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 export const source=async()=>await exists(path.join(ROOT,'skills','toapiscli','SKILL.md'))?path.join(ROOT,'skills','toapiscli'):path.dirname(ROOT);
@@ -129,10 +129,11 @@ export async function updateInstall(o){
  const stage=path.join(configDir(),'packages',crypto.randomUUID());await fs.mkdir(stage,{recursive:true,mode:0o700});await npmInstall(stage,PACKAGE+'@'+version);
  const root=path.join(stage,'node_modules','@petercjl','toapiscli');const pkg=await readJson(path.join(root,'package.json'));
  if(pkg.name!==PACKAGE||(versionInfo(version)&&pkg.version!==version))throw new CliError('PACKAGE_IDENTITY','Staged package identity did not match the requested version.');
- const r=await runProcess(process.execPath,[path.join(root,'bin','toapiscli.mjs'),'skill','update','--target',state.target,'--agent',state.agent,'--json']);
+ const r=await runProcess(process.execPath,[path.join(root,'bin','toapiscli.mjs'),'skill','update','--target',state.target,'--agent',state.agent,...(o['credentials-file']?['--credentials-file',path.resolve(o['credentials-file'])]:[]),'--json'],{acceptFailure:true});
  let child;try{child=JSON.parse(r.stdout);}catch{throw new CliError('UPDATE_RESULT_INVALID','Cannot verify installer result.');}
+ if(!child.ok&&child.error?.details?.skillInstalled)throw new CliError(child.error.code,child.error.message,child.error.details);
  if(!child.ok||!child.current||child.version!==pkg.version)throw new CliError('UPDATE_RESULT_INVALID','Installer did not verify the selected target.');
- return {ok:true,target:state.target,version:pkg.version,backup:child.backup,updatedEntry:path.join(state.target,'.runtime','dist','cli.mjs'),bootstrapPackageUnchanged:true,packageStage:stage,skillReloadRequired:true,hostDiscovery:{status:'pending',authority:'host'}};
+ return {ok:true,target:state.target,version:pkg.version,backup:child.backup,...(child.auth?{auth:child.auth}:{}),updatedEntry:path.join(state.target,'.runtime','dist','cli.mjs'),bootstrapPackageUnchanged:true,packageStage:stage,skillReloadRequired:true,hostDiscovery:{status:'pending',authority:'host'}};
 }
 export async function prepareUpdate({target,agent,check=checkUpdate,install=updateInstall}={}){
  // Self-owned standalone entry only. Bootstrap/source callers must select a host explicitly.
@@ -159,36 +160,41 @@ export function capabilities(){
  const commands={
   version:def({},[]),capabilities:def({},[]),doctor:def({},[]),
   'auth import':def({file:'string',replace:'boolean'},['credential-copy','free-network-validation']),
-  'auth status':def({},[]),'models list':def({},['free-network','update-cache','automatic-compatible-update']),
-  'models docs':def({model:'string'},['free-network']),
-  'image generate':def({model:'string',prompt:'string','prompt-file':'string',resolution:'string',aspect:'string',reference:'string[]','out-directory':'string',submit:'boolean',wait:'boolean',timeout:'number'},['paid-generation','reference-upload','task-files','automatic-compatible-update']),
+  'auth status':def({},[]),'models list':def({provider:'string',kind:'string'},['free-network','update-cache','automatic-compatible-update']),
+  'models docs':def({provider:'string',model:'string',kind:'string'},['free-network']),
+  'image generate':def({provider:'string',model:'string',count:'number',prompt:'string','prompt-file':'string',resolution:'string',aspect:'string',reference:'string[]','out-directory':'string',submit:'boolean',wait:'boolean',timeout:'number'},['paid-generation','reference-upload','task-files','automatic-compatible-update']),
+  'video generate':def({provider:'string',model:'string',first:'string',last:'string','video-reference':'string[]','audio-reference':'string[]',prompt:'string','prompt-file':'string',duration:'number',resolution:'string',aspect:'string',audio:'string',reference:'string[]','out-directory':'string',submit:'boolean',wait:'boolean',timeout:'number'},['paid-generation','reference-upload','task-files','automatic-compatible-update']),
   'task get':def({directory:'string'},['free-network','task-snapshot']),
-  'task wait':def({directory:'string',timeout:'number'},['free-network','task-snapshot','download']),
+  'task wait':def({directory:'string',timeout:'number'},['free-network','task-snapshot','download','business-id-lookup']),
   'usage':def({start:'string',end:'string'},['free-network']),
   'balance':def({},['free-network']),
   'skill source':def({name:'string'},[]),'skill list':def({},[]),
   'skill status':def({target:'string',agent:'string'},[]),
-  'skill install':def({target:'string',agent:'string','credentials-file':'string'},['selected-target-write','optional-credential-import']),
-  'skill update':def({target:'string',agent:'string'},['selected-target-write','backup']),
+  'skill install':def({target:'string',agent:'string','credentials-file':'string',replace:'boolean'},['selected-target-write','optional-credential-import']),
+  'skill update':def({target:'string',agent:'string','credentials-file':'string'},['selected-target-write','backup']),
   'prepare':def({},['registry-read','automatic-compatible-update','backup']),
   'update policy':def({target:'string',agent:'string',mode:'string'},['installation-policy']),
   'update check':def({},['registry-read','update-cache']),
-  'update install':def({target:'string',agent:'string',version:'string',yes:'boolean'},['npm-stage','selected-target-update','backup']),
+  'update install':def({target:'string',agent:'string',version:'string',yes:'boolean','credentials-file':'string'},['npm-stage','selected-target-update','backup']),
   'installation-notice':def({},[]),help:def({},[])
  };
  const field=(field,type='string')=>({field,type});
- const manifest={ok:true,schemaVersion:1,package:PACKAGE,version:VERSION,kind:'cli-skill',skills:['toapiscli'],models:MODELS,endpoints:ENDPOINTS,transport:'MCP Streamable HTTP',commandContracts:commands,agentEligibility:'capability-based; valid-name-with-generic-fallback',
-  requiredCapabilities:['Node.js >=22','command execution','local files','HTTPS'],
-  defaults:{resolution:'2K',aspect:'1:1',count:1,site:'cn'},
-  credentials:{input:'administrator-provided JSON file',command:'auth import --file',schema:{schemaVersion:1,site:'cn|com',apiKey:'secret string',label:'optional string'},storage:'user-only file outside package; Windows inherits user profile ACL',neverIncludedInPackage:true},
+ const manifest={ok:true,schemaVersion:1,package:PACKAGE,version:VERSION,kind:'cli-skill',skills:['toapiscli'],
+  modelDiscovery:{list:['models','list','--json'],detail:['models','docs','--json']},
+  providers:{nas:{transport:'toapis-media-rest',media:['image','video']},toapis:{transport:'toapis-media-rest',baseUrls:TOAPIS_REST,media:['image','video'],usageTransport:'mcp'},aipaiai:{transport:'aipaiai-rest',baseUrl:AIPAI_BASE,media:['image']}},
+  providerSelection:{defaultOrder:['nas','aipaiai','toapis'],explicit:'--provider'},
+  commandContracts:commands,agentEligibility:'capability-based; valid-name-with-generic-fallback',
+  requiredCapabilities:['Node.js >=22','command execution','local files','provider network access'],
+  defaults:{image:{resolution:'2K',aspect:'1:1',count:1},video:{resolution:'720p',aspect:'16:9',duration:4}},
+  credentials:{input:'administrator-provided JSON file',command:'auth import --file',schema:{schemaVersion:4,providers:{nas:{baseUrl:'HTTPS or private IPv4 HTTP /omni/v1',apiKey:'secret string'},toapis:{site:'cn|com',apiKey:'secret string'},aipaiai:'per-model API keys'}},storage:'user-only file outside package; Windows inherits user profile ACL',neverIncludedInPackage:true},
   installationLifecycle:{skillRequired:true,updateRequiresSkillSync:true,required_components:['cli','skill'],install:'INSTALL.md',update:'UPDATE.md',verification:'skill status --target <exact-directory> --json; host verifies discovery',physicalIsolation:true},
-  automaticUpdates:{trigger:'prepare, models list and image generate; selected target-owned runtime',timeoutMs:1200,cacheHours:24,optOut:'TOAPISCLI_UPDATE_CHECK=0',automaticInstall:true,installCommand:'update install --target <exact-directory> --yes',scope:'selected Agent runtime and Skill; global bootstrap unchanged'},
+  automaticUpdates:{trigger:'prepare, models list, image generate and video generate; selected target-owned runtime',timeoutMs:1200,cacheHours:24,optOut:'TOAPISCLI_UPDATE_CHECK=0',automaticInstall:true,installCommand:'update install --target <exact-directory> --yes',scope:'selected Agent runtime and Skill; global bootstrap unchanged'},
   discoveryContract:{schemaVersion:1,entryPoints:[{argv:['capabilities','--json'],result:'json'}],commandsField:'commandContracts',version:{command:'version',argv:['version','--json'],fields:{package:'package',version:'version'}},skillCollection:{namesField:'skills',default:'toapiscli',selector:{option:'--name',type:'string'},enumeration:{argv:['skill','list','--json'],itemsField:'items',completeField:'complete'},namedSource:{argv:['skill','source','--name','{skill}','--json']}}},
   maintenanceContract:{schemaVersion:1,agentEligibility:'valid-name-with-generic-fallback',hostDiscoveryAuthority:'host',targetOptions:[{option:'--target',kind:'skill-directory',required:true}],source:{command:['skill','source','--json'],fields:{name:field('name'),package:field('package'),version:field('version'),path:field('path')}},status:{command:['skill','status','--target','{target}','--agent','{agent}','--json'],fields:{name:field('name'),package:field('package'),version:field('version'),target:field('target'),installed:field('installed','boolean'),managed:field('managed','boolean'),current:field('current','boolean'),edited:field('edited','boolean'),verification:field('verification','object'),recovery:field('recovery','object')}}}
  };
  for(const [name,c] of Object.entries(commands)){
   c.options=Object.fromEntries(Object.entries(c.options).map(([k,v])=>['--'+k,{type:v==='boolean'?'boolean':'string',...(v==='string[]'?{repeatable:true}:{})}]));
-  c.effects=c.sideEffects;c.sideEffects=['update install','prepare','models list','image generate'].includes(name)?'package-and-skill-update':(['skill install','skill update','auth import','update policy','image generate','task get','task wait'].includes(name)?'local-write':'none');
+  c.effects=c.sideEffects;c.sideEffects=['update install','prepare','models list','image generate','video generate'].includes(name)?'package-and-skill-update':(['skill install','skill update','auth import','update policy','task get','task wait'].includes(name)?'local-write':'none');
  }
  manifest.installationLifecycle={...manifest.installationLifecycle,agentNeutral:true,targetRequired:true,hostRegistrationRequired:true,installationMode:'copy',sharedLinksAllowed:false,isolatedRuntimeRequired:true};
  manifest.automaticUpdates={...manifest.automaticUpdates,enabledByDefault:true,intervalHours:24,configuration:'TOAPISCLI_UPDATE_CHECK',disable:'TOAPISCLI_UPDATE_CHECK=0',policyCommand:'update policy --target <exact-directory> --mode auto|off',policyStorage:'outside package, scoped by exact target',compatibility:'stable same major; for 0.x same minor',disableInstall:'TOAPISCLI_AUTO_UPDATE=0',recovery:'Offline/failure uses verified previous runtime; interrupted sync blocks tasks until recovery.'};

@@ -6,12 +6,21 @@
   "host_resolution": {"fallback_adapter":"generic"},
   "capabilities": [{
     "id": "media.image.generate",
-    "purpose": "Execute explicit image generation through ToAPIs MCP",
+    "purpose": "Execute explicit image generation through NAS, AI派 or ToAPIs",
     "required": true,
     "required_features": ["text-to-image", "reference-images", "model-selection", "resolution", "task-recovery", "local-download", "billing"],
-    "input_fields": ["model", "prompt", "reference", "resolution", "aspect", "out-directory", "submit"],
+    "input_fields": ["provider", "model", "prompt", "reference", "resolution", "aspect", "out-directory", "submit"],
     "output_fields": ["ok", "artifacts", "task_id", "cost", "warnings", "result"],
     "side_effects": {"external_mutation":true,"may_cost_money":true,"authorization":"Generate only within user-authorized model, count and reference scope."},
     "errors": ["AUTH_REQUIRED", "MODEL_NOT_ALLOWED", "KEY_MODEL_DENIED", "SUBMISSION_UNCERTAIN", "PROVIDER_ERROR"]
+  }, {
+    "id": "media.video.generate",
+    "purpose": "Generate and recover video through supported media channels",
+    "required": true,
+    "required_features": ["text-to-video", "reference-images", "model-selection", "task-recovery", "local-download"],
+    "input_fields": ["provider", "model", "prompt", "reference", "first", "last", "video-reference", "audio-reference", "duration", "resolution", "aspect", "audio", "out-directory", "submit"],
+    "output_fields": ["ok", "artifacts", "task_id", "cost", "warnings", "result"],
+    "side_effects": {"external_mutation":true,"may_cost_money":true,"authorization":"Submit one video only within the user's generation scope."},
+    "errors": ["AUTH_REQUIRED", "MODEL_NOT_ALLOWED", "PROVIDER_REQUEST_FAILED", "TOO_MANY_REFERENCES", "SUBMISSION_UNCERTAIN"]
   }]
 }

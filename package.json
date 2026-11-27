@@ -1,7 +1,7 @@
 {
   "name": "@petercjl/toapiscli",
-  "version": "0.1.1",
-  "description": "Image-only ToAPIs MCP CLI with a portable Agent Skill and employee-owned credentials",
+  "version": "0.3.0",
+  "description": "Multi-provider image and video generation CLI with a portable Agent Skill and per-user credentials",
   "type": "module",
   "license": "MIT",
   "bin": {

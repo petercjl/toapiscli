@@ -1,4 +1,4 @@
 interface:
-  display_name: "ToAPIs 生图"
-  short_description: "使用员工配置文件调用批准模型生图、恢复任务并核对实际积分"
-  default_prompt: "使用 $toapiscli，根据我的要求生成图片。"
+  display_name: "ToAPIs 生图与视频"
+  short_description: "通过已配置的 NAS、ToAPIs 或 AI派渠道生成媒体并跟踪任务"
+  default_prompt: "使用 $toapiscli，根据我的要求生成图片或视频。"

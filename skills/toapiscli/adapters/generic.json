@@ -10,6 +10,15 @@
     "discovery": "node <SKILL_ROOT>/.runtime/dist/cli.mjs capabilities --json",
     "configuration": "Import administrator-provided JSON through auth import --file",
     "permissions": ["command execution", "HTTPS", "local file access", "user authorization for generation charges"],
-    "normalization": "CLI JSON contains ok, artifacts, task_id, cost, warnings and raw provider result; preserve failed/unknown states."
+    "normalization": "CLI JSON contains ok, artifacts, task_id, cost, warnings and normalized result; preserve failed/unknown states."
+  }, {
+    "capability_id": "media.video.generate",
+    "status": "implemented",
+    "implementation": {"kind":"cli","entry":".runtime/dist/cli.mjs","runtime":"Node.js >=22"},
+    "features": ["text-to-video", "reference-images", "model-selection", "task-recovery", "local-download"],
+    "discovery": "node <SKILL_ROOT>/.runtime/dist/cli.mjs capabilities --json",
+    "configuration": "Import administrator-provided JSON through auth import --file",
+    "permissions": ["command execution", "provider network access", "local file access", "user authorization for generation charges"],
+    "normalization": "Video results include the task ID, actual channel, provider status and downloaded MP4 artifacts when available."
   }]
 }

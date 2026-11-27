@@ -1,43 +1,160 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {PACKAGE,VERSION} from './constants.mjs';
-import {CliError,credential,authStatus,redact,exists} from './storage.mjs';
-import {importCredentials} from './auth.mjs';
-import {connect,models,allowed} from './mcp.mjs';
-import {generate,query,waitFor} from './images.mjs';
-import {capabilities,skillSource,skillStatus,installSkill,checkUpdate,updateInstall,ROOT,targetOptions,prepareUpdate,updatePolicy,runProcess} from './maintenance.mjs';
-function parse(argv){
- const o={},words=[];for(let i=0;i<argv.length;i++){const a=argv[i];if(a.startsWith('--')){const k=a.slice(2);if(!k||k.includes('='))throw new CliError('INVALID_OPTION','Use --option value.');const booleans=['json','help','replace','submit','wait','yes'];let v=booleans.includes(k)?true:argv[++i];if(v===undefined||String(v).startsWith('--'))throw new CliError('MISSING_OPTION_VALUE',`Missing value for --${k}.`);if(k==='reference')(o[k]??=[]).push(v);else if(k in o)throw new CliError('DUPLICATE_OPTION',`Duplicate --${k}.`);else o[k]=v;}else words.push(a);}
- const key=words.join(' ')||'help';const contract=capabilities().commandContracts[key];if(!contract)throw new CliError('UNKNOWN_COMMAND','Unknown command.',{command:key});for(const k of Object.keys(o))if(!('--'+k in contract.options))throw new CliError('UNKNOWN_OPTION',`Unsupported option --${k}.`,{command:key});return {key,o};
-}
-function humanHelp(){return {ok:true,package:PACKAGE,version:VERSION,commandNames:Object.keys(capabilities().commandContracts),configuration:'Ask the current Agent: install @petercjl/toapiscli using the attached administrator configuration file.',developerUsage:{import:'toapiscli auth import --file <admin-config.json> --json',install:'toapiscli skill install --target <exact-skill-directory> --agent <current-agent> --credentials-file <admin-config.json> --json',generate:'toapiscli image generate --model <approved-model> --prompt <text> --resolution 2K --out-directory <new-directory> --submit --wait --json'}};}
-async function main(){
- const args=process.argv.slice(2);if(args.length===1&&['--version','-v','-V'].includes(args[0]))return {ok:true,package:PACKAGE,version:VERSION};if(args.length===1&&['--help','-h'].includes(args[0]))return humanHelp();
- const {key,o}=parse(args);if(o.help||key==='help')return {...capabilities(),...humanHelp(),options:capabilities().commandContracts[key].options};
- if(key==='version')return {ok:true,package:PACKAGE,version:VERSION};if(key==='capabilities')return capabilities();
- if(key==='installation-notice'){process.stderr.write('toapiscli: CLI installed. Current Agent must complete INSTALL.md: import administrator configuration file, install the canonical Skill into its own explicit directory, and verify discovery.\n');return {ok:true,phase:'cli-installed',skillRequired:true};}
- if(key==='doctor')return {ok:true,package:PACKAGE,version:VERSION,node:process.version,runtimeEntry:process.argv[1],runtimePresent:await exists(path.join(ROOT,'dist','cli.mjs')),auth:await authStatus(),hostDiscovery:{authority:'host',status:'pending'},windowsPermissions:'User-profile ACL must restrict credentials to the user; POSIX mode is enforced on macOS/Linux.'};
- if(key==='auth status')return {ok:true,...await authStatus()};if(key==='auth import')return {ok:true,...await importCredentials(o.file,{replace:o.replace})};
- if(key==='skill source'||key==='skill list'){if(o.name&&o.name!=='toapiscli')throw new CliError('UNKNOWN_SKILL','Unknown Skill name.');return skillSource();}
- if(key==='skill status')return skillStatus(o);
- if(['skill install','skill update'].includes(key)){targetOptions(o);const s=await skillStatus(o);if(s.installed&&(!s.managed||s.edited))throw new CliError('TARGET_CONFLICT','Resolve existing target before installation.');let auth;if(o['credentials-file'])auth=await importCredentials(o['credentials-file']);return {...await installSkill(o),...(auth?{auth}:{})};}
- if(key==='prepare')return prepareUpdate();if(key==='update policy')return updatePolicy(o);
- if(key==='update check')return {ok:true,...await checkUpdate({force:true})};if(key==='update install')return updateInstall(o);
- let update;if(['models list','image generate'].includes(key)){update=await prepareUpdate();if(update.status==='updated'){const child=await runProcess(process.execPath,[update.updatedEntry,...args],{timeoutMs:1100000,acceptFailure:true});process.exitCode=child.code||0;const result=JSON.parse(child.stdout);return {...result,update};}}
- const c=await credential();const m=await connect(c);
- try{
-  if(key==='models list')return {ok:true,models:await models(m),update};
-  if(key==='models docs'){allowed(o.model);return {ok:true,...await m.call('get_model_docs',{model:o.model})};}
-  if(key==='balance'){const d=await m.call('get_balance',{});return {ok:true,key:d.key,credits_per_usd:d.credits_per_usd};}
-  if(key==='usage'){if(!o.start||!o.end)throw new CliError('TIME_RANGE_REQUIRED','Provide RFC3339 --start and --end with offsets.');return {ok:true,...await m.call('get_usage',{start:o.start,end:o.end})};}
-  if(key==='image generate'){
-   if(o.prompt&&o['prompt-file'])throw new CliError('CONFLICTING_INPUT','Use --prompt or --prompt-file.');
-   const prompt=o['prompt-file']?await fs.readFile(o['prompt-file'],'utf8'):o.prompt;
-   const result=await generate(m,{...o,prompt,outDirectory:o['out-directory']});
-   return {ok:true,...(o.wait?await waitFor(m,result.outputDirectory,{initial:result.result,timeout:timeout(o.timeout)}):result),update};
+import {CliError,exists,redact} from './storage.mjs';
+import {credential,authStatus,importCredentials} from './auth.mjs';
+import {connect} from './mcp.mjs';
+import {jsonRequest,validateModelInput} from './media-rest.mjs';
+import {describeModel,getChannel,listProviderModels} from './providers.mjs';
+import {generateTask,getTask,readTask,waitTask} from './tasks.mjs';
+import {capabilities,skillSource,skillStatus,installSkill,checkUpdate,updateInstall,ROOT,
+  targetOptions,prepareUpdate,updatePolicy,runProcess} from './maintenance.mjs';
+
+function parse(argv) {
+  const words = [];
+  const parsed = [];
+  for (let index=0;index<argv.length;index++) {
+    const item = argv[index];
+    if (!item.startsWith('--')) { words.push(item); continue; }
+    if (!/^--[a-z][a-z-]*$/.test(item)) throw new CliError('INVALID_OPTION','请使用 --option value。');
+    parsed.push([item,argv[index+1] && !argv[index+1].startsWith('--') ? argv[++index] : undefined]);
   }
-  if(key.startsWith('task ')){if(!o.directory)throw new CliError('DIRECTORY_REQUIRED','Provide the existing task directory.');const dir=path.resolve(o.directory);return {ok:true,...(key==='task get'?{outputDirectory:dir,result:await query(m,dir)}:await waitFor(m,dir,{timeout:timeout(o.timeout)}))};}
- }finally{await m.close();}
+  // Commands come first. Flag parsing is driven by the same declaration discovery exposes.
+  const key = words.join(' ') || 'help';
+  const contract = capabilities().commandContracts[key];
+  if (!contract) throw new CliError('UNKNOWN_COMMAND','未知命令。',{command:key});
+  const options = {};
+  for (const [flag,value] of parsed) {
+    const type = contract.options[flag];
+    if (!type) throw new CliError('UNKNOWN_OPTION','不支持 '+flag+'。',{command:key});
+    const name = flag.slice(2);
+    if (type.type === 'boolean' && value !== undefined || type.type !== 'boolean' && value === undefined)
+      throw new CliError('INVALID_OPTION_VALUE','无效的选项值。',{option:flag});
+    if (type.repeatable) (options[name] ??= []).push(value);
+    else {
+      if (Object.hasOwn(options,name)) throw new CliError('DUPLICATE_OPTION','重复指定 '+flag+'。');
+      options[name] = value ?? true;
+    }
+  }
+  return {key,options};
 }
-function timeout(v){const n=v===undefined?300:Number(v);if(!Number.isFinite(n)||n<1||n>900)throw new CliError('INVALID_TIMEOUT','Timeout must be 1 to 900 seconds.');return n;}
-try{const result=await main();process.stdout.write(JSON.stringify(result,null,2)+'\n');if(result?.result&&['failed','unknown'].includes(result.result.state))process.exitCode=1;}catch(e){const message=redact(e.message,process.env.TOAPISCLI_API_KEY);process.stdout.write(JSON.stringify({ok:false,error:{code:e.code||'INTERNAL_ERROR',message,details:e.details||{}}},null,2)+'\n');process.exitCode=1;}
+
+function humanHelp() {
+  return {ok:true,package:PACKAGE,version:VERSION,commandNames:Object.keys(capabilities().commandContracts),
+    configuration:'请当前 Agent 使用管理员提供的渠道配置安装 @petercjl/toapiscli。'};
+}
+
+function timeout(value, fallback=900) {
+  const seconds = Number(value ?? fallback);
+  if (!Number.isInteger(seconds) || seconds<1 || seconds>3600)
+    throw new CliError('INVALID_TIMEOUT','等待时间须为 1 到 3600 秒。');
+  return seconds;
+}
+
+async function handleSkill(key,o) {
+  targetOptions(o);
+  const status = await skillStatus(o);
+  if (status.installed && (!status.managed || status.edited))
+    throw new CliError('TARGET_CONFLICT','请先处理现有的 Skill 安装目录。');
+  const installed = await installSkill(o);
+  if (!o['credentials-file']) return installed;
+  try {
+    return {...installed,auth:await importCredentials(o['credentials-file'],{replace:key==='skill update'||o.replace})};
+  } catch (error) {
+    throw new CliError(error.code||'AUTH_IMPORT_FAILED',error.message,
+      {...error.details,skillInstalled:true,target:installed.target,version:installed.version});
+  }
+}
+
+async function accounting(config,key,o) {
+  const channel = getChannel(config,'toapis');
+  if (key === 'balance') {
+    const {data} = await jsonRequest(channel,'/balance');
+    return {ok:true,provider:'toapis',balance:data};
+  }
+  if (!o.start || !o.end) throw new CliError('TIME_RANGE_REQUIRED','请提供带时区的 --start 和 --end。');
+  const mcp = await connect(config.providers.toapis);
+  try { return {ok:true,provider:'toapis',...await mcp.call('get_usage',{start:o.start,end:o.end})}; }
+  finally { await mcp.close(); }
+}
+
+async function main() {
+  const args=process.argv.slice(2);
+  if (args.length===1 && ['--version','-v','-V'].includes(args[0])) return {ok:true,package:PACKAGE,version:VERSION};
+  if (args.length===1 && args[0]==='-h') return humanHelp();
+  const {key,options:o}=parse(args);
+  const manifest=capabilities();
+  if (o.help || key==='help') return {...manifest,...humanHelp(),options:manifest.commandContracts[key].options};
+  if (key==='version') return {ok:true,package:PACKAGE,version:VERSION};
+  if (key==='capabilities') return manifest;
+  if (key==='installation-notice') {
+    process.stderr.write('toapiscli: CLI installed. See INSTALL.md to synchronize the current Agent Skill and import credentials.\n');
+    return {ok:true,phase:'cli-installed',skillRequired:true};
+  }
+  if (key==='doctor') return {ok:true,package:PACKAGE,version:VERSION,node:process.version,runtimeEntry:process.argv[1],
+    runtimePresent:await exists(path.join(ROOT,'dist','cli.mjs')),auth:await authStatus(),
+    hostDiscovery:{authority:'host',status:'pending'},windowsPermissions:'Restrict the credential file to the current user.'};
+  if (key==='auth status') return {ok:true,...await authStatus()};
+  if (key==='auth import') return {ok:true,...await importCredentials(o.file,{replace:o.replace})};
+  if (key==='skill source' || key==='skill list') {
+    if (o.name && o.name!=='toapiscli') throw new CliError('UNKNOWN_SKILL','未知 Skill。');
+    return skillSource();
+  }
+  if (key==='skill status') return skillStatus(o);
+  if (['skill install','skill update'].includes(key)) return handleSkill(key,o);
+  if (key==='prepare') return prepareUpdate();
+  if (key==='update policy') return updatePolicy(o);
+  if (key==='update check') return {ok:true,...await checkUpdate({force:true})};
+  if (key==='update install') return updateInstall(o);
+
+  let update;
+  if (['models list','image generate','video generate'].includes(key)) {
+    update=await prepareUpdate();
+    if (update.status==='updated') {
+      const child=await runProcess(process.execPath,[update.updatedEntry,...args],{timeoutMs:4200000,acceptFailure:true});
+      process.exitCode=child.code||0;
+      return {...JSON.parse(child.stdout),update};
+    }
+  }
+  const config=await credential();
+  if (o.kind!==undefined && !['image','video'].includes(o.kind)) throw new CliError('INVALID_MEDIA_KIND','请选择 image 或 video。');
+  if (key==='models list') return {ok:true,...await listProviderModels(config,{provider:o.provider,kind:o.kind}),update};
+  if (key==='models docs') {
+    const {model}=await describeModel(config,{provider:o.provider,model:o.model,kind:o.kind});
+    return {ok:true,...model};
+  }
+  if (key==='balance'||key==='usage') return accounting(config,key,o);
+  if (key.startsWith('task ')) {
+    if (!o.directory) throw new CliError('DIRECTORY_REQUIRED','请提供原任务目录。');
+    const dir=path.resolve(o.directory);
+    const saved=await readTask(dir);
+    const channel=getChannel(config,saved.provider,saved.model);
+    const result=key==='task wait' ? await waitTask(channel,dir,{timeout:timeout(o.timeout)}) : await getTask(channel,dir);
+    return {ok:true,...result};
+  }
+
+  if (!o.submit) throw new CliError('SUBMIT_REQUIRED','仅在用户授权后使用 --submit 执行生成。');
+  if (o.prompt!==undefined && o['prompt-file']!==undefined)
+    throw new CliError('CONFLICTING_INPUT','请在 --prompt 和 --prompt-file 中选择一项。');
+  const prompt=o['prompt-file']?await fs.readFile(o['prompt-file'],'utf8'):o.prompt;
+  const kind=key.split(' ')[0];
+  const waitTimeout=timeout(o.timeout,kind==='image'?300:900);
+  const {channel,model}=await describeModel(config,{provider:o.provider,model:o.model,kind});
+  if (!model.implemented) throw new CliError('MODEL_CONTRACT_UNSUPPORTED','当前 CLI 尚未实现该模型的生成合同。',{model:model.id,provider:channel.id});
+  const input=validateModelInput({...o,prompt},model,kind);
+  const result=await generateTask(channel,model,input,{
+    kind,directory:o['out-directory'],submit:o.submit,wait:o.wait,timeout:waitTimeout,
+  });
+  return {ok:true,...result,update};
+}
+
+try {
+  const result=await main();
+  process.stdout.write(redact(JSON.stringify(result,null,2))+'\n');
+  if (['failed','unknown'].includes(result?.result?.state)) process.exitCode=1;
+} catch (error) {
+  process.stdout.write(redact(JSON.stringify({ok:false,error:{
+    code:error.code||'INTERNAL_ERROR',message:error.message,details:error.details||{},
+  }},null,2))+'\n');
+  process.exitCode=1;
+}
