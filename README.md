@@ -4,11 +4,11 @@
 
 把管理员提供的渠道配置文件作为附件交给当前 Agent，然后发送：
 
-> 安装 @petercjl/toapiscli，使用所附管理员配置文件。
+> 安装 @lumyne/toapiscli，使用所附管理员配置文件。
 
 更新时发送：
 
-> 更新 @petercjl/toapiscli，使用所附管理员配置文件。
+> 更新 @lumyne/toapiscli，使用所附管理员配置文件。
 
 ## 使用
 

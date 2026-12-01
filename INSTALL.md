@@ -1,6 +1,6 @@
 # Installation contract for the current Agent
 
-用户入口：把管理员配置文件作为附件，发送“安装 @petercjl/toapiscli，使用所附管理员配置文件。” 用户无需查看或输入 Key，也无需打开终端。
+用户入口：把管理员配置文件作为附件，发送“安装 @lumyne/toapiscli，使用所附管理员配置文件。” 用户无需查看或输入 Key，也无需打开终端。
 
 以下是 Agent 执行合同。确认 Node.js >=22、命令执行、文件访问及 HTTPS。先解析当前 Agent 自己支持的 Skill 精确目录和注册／刷新机制。缺少目录事实时询问；不猜测或同步其他宿主。
 

@@ -13,7 +13,7 @@ async function npm(args,options={}){
  const entry=process.env.npm_execpath||path.join(path.dirname(process.execPath),'node_modules/npm/bin/npm-cli.js');
  return process.platform==='win32'?run(process.execPath,[entry,...args],options):run('npm',args,options);
 }
-test('real npm candidate auto-upgrade uses new isolated entry; published 0.1.0 updater remains compatible',{timeout:120000},async()=>{
+test('real npm candidate auto-upgrade uses new isolated entry; published 0.3.1 Skill migrates across scopes',{timeout:120000},async()=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'toapiscli-upgrade-'));const candidate=path.join(root,'candidate');
  await fs.mkdir(candidate);const pkg=JSON.parse(await fs.readFile('package.json','utf8'));
  for(const file of [...pkg.files,'package.json'])await fs.cp(path.resolve(file),path.join(candidate,file),{recursive:true});
@@ -26,13 +26,13 @@ test('real npm candidate auto-upgrade uses new isolated entry; published 0.1.0 u
  const archives=(await fs.readdir(root)).filter(f=>f.endsWith('.tgz'));assert.equal(archives.length,1,'npm must create exactly one candidate archive');const tarball=await fs.readFile(path.join(root,archives[0]));
  let registry;const server=http.createServer((req,res)=>{if(req.url.endsWith('.tgz')){res.end(tarball);return;}res.setHeader('content-type','application/json');res.end(JSON.stringify({name:PACKAGE,'dist-tags':{latest:next},versions:{[next]:{name:PACKAGE,version:next,dist:{tarball:registry+'/candidate.tgz',integrity:'sha512-'+crypto.createHash('sha512').update(tarball).digest('base64')}}}}));});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));registry='http://127.0.0.1:'+server.address().port;
- const npmrc=path.join(root,'npmrc');await fs.writeFile(npmrc,'@petercjl:registry='+registry+'\n',{flag:'wx'});
+ const npmrc=path.join(root,'npmrc');await fs.writeFile(npmrc,'@lumyne:registry='+registry+'\n',{flag:'wx'});
  const env={...process.env,npm_config_userconfig:npmrc,TOAPISCLI_CONFIG_DIR:path.join(root,'config'),TOAPISCLI_UPDATE_CHECK:'0',npm_config_registry:registry,npm_config_fetch_retries:'0'};delete env.TOAPISCLI_API_KEY;
  const entry=path.resolve('bin/toapiscli.mjs');const a=path.join(root,'a/toapiscli'),b=path.join(root,'b/toapiscli');
  try{
   for(const target of [a,b]){const r=await run(process.execPath,[entry,'skill','install','--target',target,'--agent','future-host','--json'],{env});assert.equal(r.code,0,r.stdout);}
   const before=await fs.readFile(path.join(b,'.toapiscli-managed.json'),'utf8');
-  const cache=path.join(env.TOAPISCLI_CONFIG_DIR,'update-cache.json');await fs.writeFile(cache,JSON.stringify({latest:next,checkedAt:Date.now()}),{flag:'wx'});
+  const cache=path.join(env.TOAPISCLI_CONFIG_DIR,'update-cache-lumyne.json');await fs.writeFile(cache,JSON.stringify({latest:next,checkedAt:Date.now()}),{flag:'wx'});
   const actual=path.join(a,'.runtime/dist/cli.mjs');const autoEnv={...env};delete autoEnv.TOAPISCLI_UPDATE_CHECK;
   // No credential: a real business trigger upgrades, then the NEW entry reports auth.
   const triggered=await run(process.execPath,[actual,'models','list','--json'],{env:autoEnv});const result=JSON.parse(triggered.stdout);
@@ -40,11 +40,22 @@ test('real npm candidate auto-upgrade uses new isolated entry; published 0.1.0 u
   assert.equal(JSON.parse((await run(process.execPath,[actual,'version','--json'],{env})).stdout).version,next);
   assert.equal(await fs.readFile(path.join(b,'.toapiscli-managed.json'),'utf8'),before);
   assert.ok(result.update.backup);assert.equal(JSON.parse(await fs.readFile(path.join(result.update.backup,'.toapiscli-managed.json'),'utf8')).version,VERSION);
-  // Use the immutable old public updater against the exact candidate via real npm.
-  const historic=path.join(root,'historical');const old=await npm(['install','--ignore-scripts','--no-audit','--no-fund','--prefix',historic,PACKAGE+'@0.1.0','--registry','https://registry.npmjs.org','--@petercjl:registry=https://registry.npmjs.org'],{env});assert.equal(old.code,0,old.stderr);
+  // Migrate a Skill installed by the immutable old-scope release.
+  const historic=path.join(root,'historical');const old=await npm(['install','--ignore-scripts','--no-audit','--no-fund','--prefix',historic,'@petercjl/toapiscli@0.3.1','--registry','https://registry.npmjs.org','--@petercjl:registry=https://registry.npmjs.org'],{env});assert.equal(old.code,0,old.stderr);
   const oldEntry=path.join(historic,'node_modules/@petercjl/toapiscli/bin/toapiscli.mjs');
-  const upgraded=await run(process.execPath,[oldEntry,'update','install','--target',b,'--agent','future-host','--version',next,'--yes','--json'],{env});assert.equal(upgraded.code,0,upgraded.stdout);
-  assert.equal(JSON.parse((await run(process.execPath,[path.join(b,'.runtime/dist/cli.mjs'),'version','--json'],{env})).stdout).version,next);
+  const legacyTarget=path.join(root,'legacy/toapiscli');
+  const selection=['--target',legacyTarget,'--agent','future-host','--json'];
+  const legacy=await run(process.execPath,[oldEntry,'skill','install',...selection],{env});assert.equal(legacy.code,0,legacy.stdout);
+  const legacyReceipt=await fs.readFile(path.join(legacyTarget,'.toapiscli-managed.json'),'utf8');
+  assert.equal(JSON.parse(legacyReceipt).package,'@petercjl/toapiscli');
+  const migration=await run(process.execPath,[entry,'skill','update',...selection],{env});assert.equal(migration.code,0,migration.stdout);
+  const migrated=JSON.parse(migration.stdout);
+  assert.equal(migrated.version,VERSION);
+  assert.equal(migrated.package,PACKAGE);
+  assert.equal(migrated.current,true);
+  assert.equal(await fs.readFile(path.join(migrated.backup,'.toapiscli-managed.json'),'utf8'),legacyReceipt);
+  const installed=await run(process.execPath,[path.join(legacyTarget,'.runtime/dist/cli.mjs'),'version','--json'],{env});
+  assert.deepEqual(JSON.parse(installed.stdout),{ok:true,package:PACKAGE,version:VERSION});
   await fs.rm(historic,{recursive:true});await fs.rm(a,{recursive:true});assert.equal(JSON.parse((await run(process.execPath,[path.join(b,'.runtime/dist/cli.mjs'),'doctor','--json'],{env})).stdout).runtimePresent,true);
  }finally{server.closeAllConnections();await new Promise(r=>server.close(r));}
 });

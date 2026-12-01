@@ -41,7 +41,7 @@ function parse(argv) {
 
 function humanHelp() {
   return {ok:true,package:PACKAGE,version:VERSION,commandNames:Object.keys(capabilities().commandContracts),
-    configuration:'请当前 Agent 使用管理员提供的渠道配置安装 @petercjl/toapiscli。'};
+    configuration:`请当前 Agent 使用管理员提供的渠道配置安装 ${PACKAGE}。`};
 }
 
 function timeout(value, fallback=900) {

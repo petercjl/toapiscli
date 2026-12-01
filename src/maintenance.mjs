@@ -7,6 +7,7 @@ import {PACKAGE,VERSION,TOAPIS_REST,AIPAI_BASE} from './constants.mjs';
 import {CliError,configDir,exists,readJson,newJson,replaceBackedUp} from './storage.mjs';
 export const ROOT=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 export const source=async()=>await exists(path.join(ROOT,'skills','toapiscli','SKILL.md'))?path.join(ROOT,'skills','toapiscli'):path.dirname(ROOT);
+const legacyPackage = '@petercjl/toapiscli';
 const receiptName='.toapiscli-managed.json';
 const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
 async function inventory(root,prefix=''){
@@ -28,10 +29,10 @@ export async function skillStatus(o){
  const recoveryFile=statePath(target,'.recovery.json');if(await exists(recoveryFile))base.recovery={required:true,receipt:recoveryFile};
  if(!await exists(target))return base;const st=await fs.lstat(target);if(!st.isDirectory()||st.isSymbolicLink())throw new CliError('UNSAFE_TARGET','Target must be a physical directory.');
  base.installed=true;const rp=path.join(target,receiptName);if(!await exists(rp))return base;
- const r=await readJson(rp);if(r.package!==PACKAGE||r.target!==target)return base;base.managed=true;
+ const r=await readJson(rp);if(![PACKAGE, legacyPackage].includes(r.package)||r.target!==target)return base;base.managed=true;
  const metadata=path.join('agents','openai.yaml');
  const actual=await inventory(target);base.edited=Object.entries(r.hashes).some(([f,h])=>f!==metadata&&actual[f]!==undefined&&actual[f]!==h);
- const desired=await inventory(await source());base.current=!base.edited&&r.version===VERSION&&Object.entries(desired).every(([f,h])=>f===metadata?!!actual[f]:actual[f]===h)&&Object.keys(r.hashes).every(f=>f in desired);
+ const desired=await inventory(await source());base.current=!base.edited&&r.package===PACKAGE&&r.version===VERSION&&Object.entries(desired).every(([f,h])=>f===metadata?!!actual[f]:actual[f]===h)&&Object.keys(r.hashes).every(f=>f in desired);
  base.verification.verified=base.current;base.installedVersion=r.version;base.runtimeEntry=path.join(target,'.runtime','dist','cli.mjs');return base;
 }
 async function syncSkill(o){
@@ -97,13 +98,13 @@ export async function installSkill(o){
 }
 export async function checkUpdate({force=false}={}){
  if(process.env.TOAPISCLI_UPDATE_CHECK==='0')return {enabled:false,automaticInstall:false};
- const cache=path.join(configDir(),'update-cache.json');let old;
+ const cache=path.join(configDir(),'update-cache-lumyne.json');let old;
  try{old=await readJson(cache);}catch(e){if(await exists(cache))return {available:false,reason:'invalid-cache-preserved'};}
  const normalized=r=>({...r,current:VERSION,available:newer(r.latest),compatible:compatible(r.latest),automaticInstall:true});
  if(!force&&old&&Number.isFinite(old.checkedAt)&&Date.now()-old.checkedAt>=0&&Date.now()-old.checkedAt<(old.offline?3600000:86400000))return {...normalized(old),cached:true};
  const release=await lock(cache+'.lock');if(!release)return {available:false,reason:'check-busy'};
  try{
- let result;try{const r=await fetch('https://registry.npmjs.org/@petercjl%2ftoapiscli/latest',{signal:AbortSignal.timeout(1200)});if(r.status===404)result={available:false,registryPublished:false};else{if(!r.ok)throw Error('Registry unavailable');const d=await r.json();if(!versionInfo(d.version))throw Error('Invalid stable version');result={latest:d.version,registryPublished:true};}}catch{result={available:false,offline:true};}
+ let result;try{const r=await fetch(`https://registry.npmjs.org/${encodeURIComponent(PACKAGE)}/latest`,{signal:AbortSignal.timeout(1200)});if(r.status===404)result={available:false,registryPublished:false};else{if(!r.ok)throw Error('Registry unavailable');const d=await r.json();if(!versionInfo(d.version))throw Error('Invalid stable version');result={latest:d.version,registryPublished:true};}}catch{result={available:false,offline:true};}
  result=normalized({...result,checkedAt:Date.now()});
  await replaceBackedUp(cache,JSON.stringify(result),{privateFile:true});return result;
  }finally{await release();}
@@ -127,7 +128,7 @@ export async function updateInstall(o){
  if(!o.yes)throw new CliError('CONFIRM_REQUIRED','Explicit update authorization requires --yes.');const state=await skillStatus(o);if(state.installed&&(!state.managed||state.edited))throw new CliError('UNSAFE_TARGET','Resolve target ownership and edits before package installation.');
  const version=o.version||'latest';if(!/^(latest|next|\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)$/.test(version))throw new CliError('INVALID_VERSION','Invalid version selector.');
  const stage=path.join(configDir(),'packages',crypto.randomUUID());await fs.mkdir(stage,{recursive:true,mode:0o700});await npmInstall(stage,PACKAGE+'@'+version);
- const root=path.join(stage,'node_modules','@petercjl','toapiscli');const pkg=await readJson(path.join(root,'package.json'));
+ const root=path.join(stage,'node_modules',...PACKAGE.split('/'));const pkg=await readJson(path.join(root,'package.json'));
  if(pkg.name!==PACKAGE||(versionInfo(version)&&pkg.version!==version))throw new CliError('PACKAGE_IDENTITY','Staged package identity did not match the requested version.');
  const r=await runProcess(process.execPath,[path.join(root,'bin','toapiscli.mjs'),'skill','update','--target',state.target,'--agent',state.agent,...(o['credentials-file']?['--credentials-file',path.resolve(o['credentials-file'])]:[]),'--json'],{acceptFailure:true});
  let child;try{child=JSON.parse(r.stdout);}catch{throw new CliError('UPDATE_RESULT_INVALID','Cannot verify installer result.');}
@@ -146,7 +147,7 @@ export async function prepareUpdate({target,agent,check=checkUpdate,install=upda
  try{
  const s=await skillStatus(o);if(!s.managed||s.edited)return {ok:true,status:'deferred',reason:'local-edits-or-ownership'};
  const result=await check();if(!result.available||!result.compatible)return {ok:true,status:result.available?'incompatible-update-available':'unchanged',...result};
- const attempt=statePath(target,'.attempt.json');let previous;try{previous=await readJson(attempt);}catch{if(await exists(attempt))return {ok:true,status:'deferred',reason:'invalid-attempt-preserved'};}
+ const attempt=statePath(target,'.lumyne-attempt.json');let previous;try{previous=await readJson(attempt);}catch{if(await exists(attempt))return {ok:true,status:'deferred',reason:'invalid-attempt-preserved'};}
  if(previous?.version===result.latest&&Date.now()-previous.at<3600000)return {ok:true,status:'deferred',reason:'retry-backoff',...result};
  await replaceBackedUp(attempt,JSON.stringify({version:result.latest,at:Date.now(),phase:'installing'}),{privateFile:true});
  try{const updated=await install({...o,version:result.latest,yes:true});await replaceBackedUp(attempt,JSON.stringify({version:result.latest,at:Date.now(),phase:'complete',...updated}),{privateFile:true});return {...updated,status:'updated',previousVersion:VERSION};}

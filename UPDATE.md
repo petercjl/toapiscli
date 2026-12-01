@@ -2,9 +2,11 @@
 
 收到新配置后，将文件作为附件交给当前 Agent，并发送：
 
-> 更新 @petercjl/toapiscli，使用所附管理员配置文件。
+> 更新 @lumyne/toapiscli，使用所附管理员配置文件。
 
 当前 Agent 解析自己的精确 Skill 目录，使用该目录内的 `.runtime/dist/cli.mjs` 运行任务。引导包、源码目录与其他宿主不自动选择目标；更新只覆盖当前精确目录。
+
+已有的 `@petercjl/toapiscli` 安装可由当前 Agent 安装新包后，对同一个托管 Skill 目录执行 `skill update`。迁移会保留包外配置和任务记录，并备份原 Skill。迁移后的自动更新从 `@lumyne/toapiscli` 获取。
 
 ## 自动更新
 

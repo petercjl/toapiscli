@@ -1,6 +1,7 @@
 import {readFileSync} from 'node:fs';
-export const PACKAGE = '@petercjl/toapiscli';
-export const VERSION = JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
+const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+export const PACKAGE = manifest.name;
+export const VERSION = manifest.version;
 export const NANO = 'gemini-nano-banana-2.1';
 export const SUNBURST = 'gpt-image-2.6-sunburst';
 export const MODELS = [NANO, SUNBURST];
